@@ -1,0 +1,60 @@
+name: build-polaris-scan
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build (arm64e, unsigned)
+        run: |
+          set -e
+          xcodebuild -project Polaris.xcodeproj \
+            -scheme Polaris \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=YES \
+            VALID_ARCHS=arm64e \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            SYMROOT=build \
+            clean build
+
+      - name: Sign & package
+        run: |
+          set -e
+          APP=$(find build -name "Polaris.app" -type d | head -1)
+          echo "APP=$APP"
+          ENT="supports/entitlements-polaris.plist"
+          brew install ldid || true
+          ldid -S"$ENT" "$APP/Polaris"
+          mkdir -p "$APP/Frameworks"
+          find "$APP" -name '*.dylib' -not -path "$APP/Frameworks/*" | while read -r d; do mv -f "$d" "$APP/Frameworks/$(basename "$d")"; done
+          for f in libxpf.dylib libgrabkernel2.dylib; do
+            if [ ! -f "$APP/Frameworks/$f" ]; then cp -f "Polaris/Kernel/Vendor/lib/$f" "$APP/Frameworks/"; fi
+          done
+          for d in "$APP"/Frameworks/*.dylib; do ldid -S"$ENT" "$d"; done
+          rm -rf Payload Polaris.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Polaris.ipa Payload
+          unzip -l Polaris.ipa | head -30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polaris-ipa
+          path: Polaris.ipa
