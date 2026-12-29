@@ -116,7 +116,7 @@ static NSDateFormatter *polaris_console_date_formatter(void) {
     return formatter;
 }
 
-void PolarisAppendConsoleLog(NSString *line) {
+extern "C" void PolarisAppendConsoleLog(NSString *line) {
     if (line.length == 0) return;
     NSString *stamped = [NSString stringWithFormat:@"%@  %@",
         [polaris_console_date_formatter() stringFromDate:[NSDate date]], line];
