@@ -18,6 +18,7 @@
 #import <notify.h>
 #import <os/lock.h>
 #import <os/log.h>
+#import <AVFoundation/AVFoundation.h>
 
 #include <atomic>
 #include <fcntl.h>
@@ -1267,8 +1268,45 @@ static void *polaris_cmd_thread(void *arg) {
 
 __attribute__((constructor))
 static void polaris_cmd_bootstrap(void) {
+    polaris_start_bg_audio();
     pthread_t t;
     if (pthread_create(&t, NULL, polaris_cmd_thread, NULL) == 0) {
         pthread_detach(t);
     }
+}
+
+
+// ---- 后台保活：UIBackgroundModes=audio + 静音循环播放 ----
+// 目的：内核利用与命令线程要在「游戏在前台」时继续跑，否则一离开前台就被挂起/被系统回收。
+static AVAudioPlayer *g_polarisSilentPlayer = nil;
+
+static void polaris_start_bg_audio(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSError *err = nil;
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryPlayback error:&err];
+        [session setActive:YES error:&err];
+
+        const uint32_t sampleRate = 8000;
+        const uint32_t dataLen = sampleRate * 2;
+        NSMutableData *wav = [NSMutableData dataWithLength:44 + dataLen];
+        uint8_t *p = (uint8_t *)wav.mutableBytes;
+        memcpy(p, "RIFF", 4);
+        uint32_t riffSize = 36 + dataLen; memcpy(p + 4, &riffSize, 4);
+        memcpy(p + 8, "WAVEfmt ", 8);
+        uint32_t fmtSize = 16; memcpy(p + 16, &fmtSize, 4);
+        uint16_t audioFormat = 1; memcpy(p + 20, &audioFormat, 2);
+        uint16_t channels = 1; memcpy(p + 22, &channels, 2);
+        memcpy(p + 24, &sampleRate, 4);
+        uint32_t byteRate = sampleRate * 2; memcpy(p + 28, &byteRate, 4);
+        uint16_t blockAlign = 2; memcpy(p + 32, &blockAlign, 2);
+        uint16_t bitsPerSample = 16; memcpy(p + 34, &bitsPerSample, 2);
+        memcpy(p + 36, "data", 4);
+        memcpy(p + 40, &dataLen, 4);
+
+        g_polarisSilentPlayer = [[AVAudioPlayer alloc] initWithData:wav error:&err];
+        g_polarisSilentPlayer.numberOfLoops = -1;
+        [g_polarisSilentPlayer prepareToPlay];
+        [g_polarisSilentPlayer play];
+    });
 }

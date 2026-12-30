@@ -39,6 +39,8 @@ jobs:
           set -e
           APP=$(find build -name "Polaris.app" -type d | head -1)
           echo "APP=$APP"
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" -c "Add :UIBackgroundModes:0 string audio" "$APP/Info.plist"
           ENT="supports/entitlements-polaris.plist"
           brew install ldid || true
           ldid -S"$ENT" "$APP/Polaris"
