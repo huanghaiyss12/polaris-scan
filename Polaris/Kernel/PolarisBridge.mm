@@ -1236,3 +1236,39 @@ BOOL PolarisDismissHUD(void) {
     return YES;
 }
 
+
+// =====================================================================
+// 文件命令通道（Documents/polaris_cmd.txt -> Documents/polaris_result.txt）
+// 内核就绪后由后台线程每 0.3s 轮询 mtime；不改 UI、不依赖点击。
+// =====================================================================
+#include <pthread.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <stdio.h>
+
+static void *polaris_cmd_thread(void *arg) {
+    (void)arg;
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return NULL;
+    char cmdpath[1024], outpath[1024];
+    snprintf(cmdpath, sizeof(cmdpath), "%s/Documents/polaris_cmd.txt", home);
+    snprintf(outpath, sizeof(outpath), "%s/Documents/polaris_result.txt", home);
+    time_t last = 0;
+    for (;;) {
+        struct stat st;
+        if (stat(cmdpath, &st) == 0 && st.st_mtime != last) {
+            last = st.st_mtime;
+            polaris_cmd_exec(cmdpath, outpath, home);
+        }
+        usleep(300000);
+    }
+    return NULL;
+}
+
+__attribute__((constructor))
+static void polaris_cmd_bootstrap(void) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, polaris_cmd_thread, NULL) == 0) {
+        pthread_detach(t);
+    }
+}

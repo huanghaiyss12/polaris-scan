@@ -69,6 +69,9 @@ void polaris_describe_transparent_wall(char *buffer, int bufferSize);
 /// 版本适配扫描：在 smoba 主程序 __DATA 段按旧版结构链反查新的 world / camera 全局偏移。
 bool polaris_scan_game_offsets(void);
 
+/// 文件命令通道：读取 cmdpath 的行命令，结果写到 outpath；docspath 为 Documents 目录。
+void polaris_cmd_exec(const char *cmdpath, const char *outpath, const char *docspath);
+
 #ifdef __cplusplus
 }
 #endif

@@ -32,6 +32,9 @@
 
 #import <Foundation/Foundation.h>
 #import <stdarg.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <time.h>
 #import <string.h>
 
 #import "darksword.h"
@@ -1320,4 +1323,145 @@ bool polaris_scan_game_offsets(void) {
     free(buf);
     os_logline(@"[scan] DONE worldHits=%d camHits=%d", worldHits, camHits);
     return true;
+}
+
+
+// ======================================================================
+// 文件命令通道：Documents/polaris_cmd.txt -> Documents/polaris_result.txt
+// 内核就绪后由 PolarisBridge 的 +load 线程每 0.3s 轮询 mtime 执行。
+// 目的：把「读内存 / 验证候选 / 深查结构」从点按钮+截图里解放出来。
+// ======================================================================
+static bool os_read_any(uint64_t addr, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    uint64_t cur = addr;
+    size_t left = len;
+    size_t ps = up_page_size();
+    while (left) {
+        size_t chunk = ps - (size_t)(cur & (ps - 1));
+        if (chunk > left) chunk = left;
+        if (chunk > ps) chunk = ps;
+        if (!up_user_read(cur, p, chunk)) return false;
+        cur += chunk; p += chunk; left -= chunk;
+    }
+    return true;
+}
+
+static void os_cmd_world(uint64_t slot, FILE *out) {
+    uint64_t v = 0;
+    if (!up_user_read(slot, &v, 8)) { fprintf(out, "worldtest 0x%llx slotfail\n", slot); return; }
+    uint64_t lvl=0, a=0, b=0, t=0; uint32_t x=0;
+    if (!os_world_chain(v, &lvl, &a, &b, &x, &t)) {
+        fprintf(out, "worldtest 0x%llx ptr=0x%llx chainfail\n", slot, v); return;
+    }
+    fprintf(out, "worldtest 0x%llx ptr=0x%llx lvl=0x%llx a=0x%llx b=0x%llx x=%u t=0x%llx\n",
+            slot, v, lvl, a, b, x, t);
+    uint64_t u = 0;
+    if (!up_user_read(t + 0x78, &u, 8) || !os_ptr_ok(u)) { fprintf(out, "  u-bad\n"); return; }
+    uint8_t *buf = malloc(0xc00);
+    if (!buf || !os_read_any(u, buf, 0xc00)) {
+        fprintf(out, "  u=0x%llx unreadable\n", u); free(buf); return;
+    }
+    int ptrs = 0, nonnull = 0;
+    for (int i = 0; i < 0x80; i++) {
+        uint64_t w; memcpy(&w, buf + i * 0x18, 8);
+        if (w) nonnull++;
+        if (os_ptr_ok(w)) ptrs++;
+    }
+    fprintf(out, "  u=0x%llx nonnull=%d ptrs=%d\n", u, nonnull, ptrs);
+    fprintf(out, "  first8:");
+    for (int i = 0; i < 8; i++) {
+        for (int j = 0; j < 0x18; j += 8) {
+            uint64_t q; memcpy(&q, buf + i * 0x18 + j, 8);
+            fprintf(out, " %llx", (unsigned long long)q);
+        }
+    }
+    fprintf(out, "\n");
+    free(buf);
+}
+
+static void os_cmd_cam(uint64_t slot, FILE *out) {
+    uint64_t v = 0;
+    if (!up_user_read(slot, &v, 8)) { fprintf(out, "camtest 0x%llx slotfail\n", slot); return; }
+    uint64_t p2=0, p3=0, p4=0;
+    if (!os_camera_chain(v, &p2, &p3, &p4)) {
+        fprintf(out, "camtest 0x%llx ptr=0x%llx chainfail\n", slot, v); return;
+    }
+    float m[16] = {0};
+    bool ok = up_user_read(p4 + 0x334, m, sizeof(m));
+    fprintf(out, "camtest 0x%llx ptr=0x%llx p2=0x%llx p3=0x%llx p4=0x%llx", slot, v, p2, p3, p4);
+    if (ok) for (int i = 0; i < 16; i++) fprintf(out, " %.4g", m[i]);
+    fprintf(out, "\n");
+}
+
+void polaris_cmd_exec(const char *cmdpath, const char *outpath, const char *docspath) {
+    FILE *in = fopen(cmdpath, "r");
+    if (!in) return;
+    FILE *out = fopen(outpath, "w");
+    if (!out) { fclose(in); return; }
+    fprintf(out, "begin ds=%d\n", (int)ds_is_ready());
+    fflush(out);
+    char line[8192];
+    uint64_t base = 0;
+    while (fgets(line, sizeof(line), in)) {
+        char op[32] = {0};
+        if (sscanf(line, "%31s", op) != 1) continue;
+        if (!strcmp(op, "ping")) {
+            fprintf(out, "pong ds=%d\n", (int)ds_is_ready());
+        } else if (!strcmp(op, "base")) {
+            base = polaris_find_unity_framework_base();
+            fprintf(out, "base 0x%llx\n", base);
+        } else if (!strcmp(op, "read")) {
+            unsigned long long a = 0, n = 0;
+            if (sscanf(line, "read %llx %llu", &a, &n) != 2) continue;
+            if (n == 0 || n > 65536) { fprintf(out, "read %llx badsize %llu\n", a, n); continue; }
+            uint8_t *b = malloc((size_t)n);
+            if (b && os_read_any(a, b, (size_t)n)) {
+                fprintf(out, "read %llx %llu ", a, n);
+                for (size_t i = 0; i < (size_t)n; i++) fprintf(out, "%02x", b[i]);
+                fprintf(out, "\n");
+            } else fprintf(out, "read %llx FAIL\n", a);
+            free(b);
+        } else if (!strcmp(op, "dump")) {
+            unsigned long long a = 0, n = 0; char name[128] = {0};
+            if (sscanf(line, "dump %llx %llu %127s", &a, &n, name) != 3) continue;
+            char path[1024];
+            snprintf(path, sizeof(path), "%s/%s", docspath, name);
+            FILE *f = fopen(path, "wb");
+            if (!f) { fprintf(out, "dump open-fail\n"); continue; }
+            uint64_t done = 0; bool ok = true;
+            size_t chunk = 0x10000;
+            uint8_t *b = malloc(chunk);
+            while (done < n) {
+                size_t thisn = (size_t)((n - done) > chunk ? chunk : (n - done));
+                if (!os_read_any(a + done, b, thisn)) { ok = false; break; }
+                fwrite(b, 1, thisn, f);
+                done += thisn;
+            }
+            fclose(f); free(b);
+            fprintf(out, "dump %s done=%llu/%llu ok=%d\n", name, done, n, (int)ok);
+        } else if (!strcmp(op, "scan")) {
+            fprintf(out, "scan begin\n"); fflush(out);
+            bool ok = polaris_scan_game_offsets();
+            fprintf(out, "scan done ok=%d\n", (int)ok);
+        } else if (!strcmp(op, "worldtest") || !strcmp(op, "worldoff")) {
+            unsigned long long a = 0;
+            if (sscanf(line, "%*s %llx", &a) != 1) continue;
+            if (!strcmp(op, "worldoff")) {
+                if (!base) base = polaris_find_unity_framework_base();
+                a += base;
+            }
+            os_cmd_world((uint64_t)a, out);
+        } else if (!strcmp(op, "camtest") || !strcmp(op, "camoff")) {
+            unsigned long long a = 0;
+            if (sscanf(line, "%*s %llx", &a) != 1) continue;
+            if (!strcmp(op, "camoff")) {
+                if (!base) base = polaris_find_unity_framework_base();
+                a += base;
+            }
+            os_cmd_cam((uint64_t)a, out);
+        }
+    }
+    fprintf(out, "end\n");
+    fclose(out);
+    fclose(in);
 }
