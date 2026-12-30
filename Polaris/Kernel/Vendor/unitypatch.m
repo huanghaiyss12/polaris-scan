@@ -1225,9 +1225,12 @@ static uint64_t os_find_main_exec(uint64_t *outEnd) {
 bool polaris_scan_game_offsets(void) {
     if (!ds_is_ready()) { os_logline(@"[scan] 内核未就绪"); return false; }
 
-    uint64_t segEnd = 0;
-    uint64_t base = os_find_main_exec(&segEnd);
-    if (!base) { os_logline(@"[scan] 没定位到 smoba 主程序"); return false; }
+    // helper 日志里的「主程序基址」加 0x133cd510 能落进映像是 322MB 量级的
+    // 大模块 —— smoba 主二进制只有 ~1MB，真正的逻辑在 UnityFramework 里。
+    uint64_t base = polaris_find_unity_framework_base();
+    if (!base) base = os_find_main_exec(NULL);
+    if (!base) { os_logline(@"[scan] 没定位到 UnityFramework / smoba 主程序"); return false; }
+    os_logline(@"[scan] use module base=0x%llx (unity=%d)", base, (int)(polaris_find_unity_framework_base() == base));
 
     os_seg_t segs[32];
     int nseg = os_collect_segments(base, segs, 32);
