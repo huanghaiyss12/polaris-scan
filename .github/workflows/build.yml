@@ -26,6 +26,7 @@ jobs:
             ONLY_ACTIVE_ARCH=YES \
             VALID_ARCHS=arm64e \
             IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            OTHER_LDFLAGS="-framework AVFoundation"
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
