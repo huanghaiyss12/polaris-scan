@@ -1247,6 +1247,8 @@ BOOL PolarisDismissHUD(void) {
 #include <time.h>
 #include <stdio.h>
 
+static void polaris_start_bg_audio(void);
+
 static void *polaris_cmd_thread(void *arg) {
     (void)arg;
     const char *home = getenv("HOME");
