@@ -1130,8 +1130,9 @@ static int os_collect_segments(uint64_t base, os_seg_t *segs, int maxSegs) {
     if (!up_user_read(base + 0x14, &sizeofcmds, 4)) return 0;
     if (ncmds == 0 || ncmds > 4096) return 0;
 
-    // 先找 __TEXT vmaddr 求 slide
+    // 先找 __TEXT vmaddr 求 slide（dylib 的 __TEXT vmaddr 可以是 0，要用 found 标志判断）
     uint64_t textVmaddr = 0;
+    bool foundText = false;
     uint64_t lc = base + 0x20;
     for (uint32_t i = 0; i < ncmds; i++) {
         uint32_t cmd = 0, cmdsize = 0;
@@ -1142,13 +1143,14 @@ static int os_collect_segments(uint64_t base, os_seg_t *segs, int maxSegs) {
             if (up_user_read(lc + 8, nm, 16)) {
                 if (strncmp(nm, "__TEXT", 7) == 0) {
                     if (!up_user_read(lc + 24, &textVmaddr, 8)) return 0;
+                    foundText = true;
                     break;
                 }
             }
         }
         lc += cmdsize;
     }
-    if (textVmaddr == 0) return 0;
+    if (!foundText) return 0;
     uint64_t slide = base - textVmaddr;
 
     // 第二次遍历：收集有名字的段
