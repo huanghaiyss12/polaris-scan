@@ -1115,6 +1115,41 @@ static bool os_camera_chain(uint64_t v, uint64_t *p2o, uint64_t *p3o, uint64_t *
     return true;
 }
 
+// 深一层：2 层偏移后来到“128 个槽位、步长 0x18”的数组；真正 world 的数组在
+// 对局里应该能读到至少一个看起来像指针的槽位。旧版结构：t = *(world+0x388),
+// u = *(t+0x78)。
+static void os_world_deep(uint64_t t, uint64_t off) {
+    uint64_t u = 0;
+    if (!up_user_read(t + 0x78, &u, 8) || !os_ptr_ok(u)) {
+        os_logline(@"[deep] W off=0x%llx u=bad", off);
+        return;
+    }
+    uint8_t *b = malloc(0xc00);
+    if (!b) return;
+    if (!up_user_read(u, b, 0xc00)) {
+        os_logline(@"[deep] W off=0x%llx u=0x%llx unreadable", off, u);
+        free(b);
+        return;
+    }
+    int ptrs = 0, nonnull = 0;
+    for (int i = 0; i < 0x80; i++) {
+        uint64_t w = 0;
+        memcpy(&w, b + i * 0x18, 8);
+        if (w) nonnull++;
+        if (os_ptr_ok(w)) ptrs++;
+    }
+    os_logline(@"[deep] W off=0x%llx u=0x%llx nonnull=%d ptrs=%d", off, u, nonnull, ptrs);
+    free(b);
+}
+
+static void os_camera_deep(uint64_t p4, uint64_t off) {
+    float m[16];
+    if (!up_user_read(p4 + 0x334, m, sizeof(m))) return;
+    os_logline(@"[deep] C off=0x%llx %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",
+               off, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
+               m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
+}
+
 typedef struct {
     char name[24];
     uint64_t runtimeStart;
@@ -1269,12 +1304,14 @@ bool polaris_scan_game_offsets(void) {
                     worldHits++;
                     os_logline(@"[scan] WORLD cand off=0x%llx world=0x%llx lvl=0x%llx a=0x%llx b=0x%llx x=%u t=0x%llx",
                                slot - base, v, lvl, a, b, x, t);
+                    os_world_deep(t, slot - base);
                 }
                 uint64_t p2=0, p3=0, p4=0;
                 if (os_camera_chain(v, &p2, &p3, &p4)) {
                     camHits++;
                     os_logline(@"[scan] CAMERA cand off=0x%llx p1=0x%llx p2=0x%llx p3=0x%llx p4=0x%llx",
                                slot - base, v, p2, p3, p4);
+                    os_camera_deep(p4, slot - base);
                 }
             }
             off += ps;
